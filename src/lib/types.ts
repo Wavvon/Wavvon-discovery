@@ -9,7 +9,7 @@ export interface HubListing {
   invite_code: string | null;
   bio: string;
   tags: string[];
-  language: string;
+  languages: string[];
   listed_at: string;
   last_verified_at: string;
   /** Read from the hub's public invite preview; null when it gave none. */
@@ -37,7 +37,7 @@ export interface SubmitPayload {
   theme_preview_url?: string;
   hub_url: string;
   tags: string[];
-  language: string;
+  languages: string[];
   bio: string;
   invite_code?: string | null;
   canonical_payload: string;
