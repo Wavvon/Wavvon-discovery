@@ -38,7 +38,7 @@ describe("looking a listing up by either spelling", () => {
       invite_code: null,
       bio: "",
       tags: [],
-      language: "en",
+      languages: ["en"],
     });
 
     expect(getHub(HEX)?.name).toBe("Pixel Foundry");

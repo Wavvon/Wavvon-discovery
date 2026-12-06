@@ -41,7 +41,7 @@ function migrate(db: Database.Database) {
       invite_code        TEXT,
       bio                TEXT NOT NULL DEFAULT '',
       tags               TEXT NOT NULL DEFAULT '[]',
-      language           TEXT NOT NULL DEFAULT 'en',
+      languages          TEXT NOT NULL DEFAULT '[]',
       listed_at          TEXT NOT NULL,
       last_verified_at   TEXT NOT NULL,
       member_count       INTEGER,
@@ -49,7 +49,6 @@ function migrate(db: Database.Database) {
       counts_at          TEXT,
       theme_preview_url  TEXT
     );
-    CREATE INDEX IF NOT EXISTS idx_hubs_language ON hubs(language);
     CREATE INDEX IF NOT EXISTS idx_hubs_listed_at ON hubs(listed_at);
 
     DROP TABLE IF EXISTS bots;
@@ -146,7 +145,7 @@ interface HubRow {
   invite_code: string | null;
   bio: string;
   tags: string;
-  language: string;
+  languages: string;
   listed_at: string;
   last_verified_at: string;
   member_count: number | null;
@@ -160,12 +159,13 @@ function rowToListing(row: HubRow): HubListing {
     ...row,
     invite_only: row.invite_only === 1,
     name: String(row.name ?? ""),
-    tags: parseTags(row.tags),
+    tags: parseStrings(row.tags),
+    languages: parseStrings(row.languages),
   };
 }
 
 // A bad row must cost its own card, never the page.
-function parseTags(raw: string): string[] {
+function parseStrings(raw: string): string[] {
   try {
     const tags: unknown = JSON.parse(raw);
     return Array.isArray(tags) ? tags.filter((t): t is string => typeof t === "string") : [];
@@ -207,10 +207,12 @@ export function listHubs(opts: ListOptions = {}): { hubs: HubListing[]; total: n
     params.push(`%${opts.q}%`, `%${opts.q}%`);
   }
   // Several languages read as "any of these"; several tags read as "all of
-  // these". Different because a hub speaks one language but carries many tags.
+  // these". A hub speaks several languages, so a listing matches on any one.
   const languages = opts.language ? (Array.isArray(opts.language) ? opts.language : [opts.language]) : [];
   if (languages.length > 0) {
-    conditions.push(`language IN (${languages.map(() => "?").join(", ")})`);
+    conditions.push(
+      `EXISTS (SELECT 1 FROM json_each(hubs.languages) WHERE json_each.value IN (${languages.map(() => "?").join(", ")}))`
+    );
     params.push(...languages);
   }
   if (opts.inviteOnly !== undefined) {
@@ -259,7 +261,7 @@ export function upsertHub(listing: Omit<HubListing, "listed_at" | "last_verified
 
   db.prepare(`
     INSERT INTO hubs (hub_pubkey, hub_url, name, description, icon, invite_only,
-      min_security_level, invite_code, bio, tags, language, listed_at, last_verified_at,
+      min_security_level, invite_code, bio, tags, languages, listed_at, last_verified_at,
       member_count, online_count, counts_at, theme_preview_url)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(hub_pubkey) DO UPDATE SET
@@ -272,7 +274,7 @@ export function upsertHub(listing: Omit<HubListing, "listed_at" | "last_verified
       invite_code = excluded.invite_code,
       bio = excluded.bio,
       tags = excluded.tags,
-      language = excluded.language,
+      languages = excluded.languages,
       last_verified_at = excluded.last_verified_at,
       member_count = excluded.member_count,
       online_count = excluded.online_count,
@@ -289,7 +291,7 @@ export function upsertHub(listing: Omit<HubListing, "listed_at" | "last_verified
     listing.invite_code ?? null,
     listing.bio,
     JSON.stringify(listing.tags),
-    listing.language,
+    JSON.stringify(listing.languages),
     existing?.listed_at ?? now,
     now,
     listing.member_count ?? null,
@@ -325,8 +327,9 @@ export function hubTagCounts(): Array<{ value: string; count: number }> {
 export function hubLanguageCounts(): Array<{ value: string; count: number }> {
   return getDb()
     .prepare(
-      `SELECT language AS value, COUNT(*) AS count
-         FROM hubs GROUP BY language ORDER BY count DESC, value`
+      `SELECT json_each.value AS value, COUNT(*) AS count
+         FROM hubs, json_each(hubs.languages)
+        GROUP BY value ORDER BY count DESC, value`
     )
     .all() as Array<{ value: string; count: number }>;
 }

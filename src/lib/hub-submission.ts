@@ -41,8 +41,12 @@ export function validateHubSubmission(b: unknown): string | null {
   ) {
     return "tags must be at most 10 strings of 32 characters or fewer";
   }
-  if (s.language !== undefined && !(typeof s.language === "string" && LANGUAGE_RE.test(s.language))) {
-    return "language must be a BCP-47 tag";
+  if (
+    s.languages !== undefined &&
+    !(Array.isArray(s.languages) && s.languages.length <= 5 &&
+      s.languages.every((l) => typeof l === "string" && LANGUAGE_RE.test(l)))
+  ) {
+    return "languages must be at most 5 BCP-47 tags";
   }
   if (s.bio !== undefined && !(typeof s.bio === "string" && s.bio.length <= 500)) {
     return "bio must be 500 characters or fewer";

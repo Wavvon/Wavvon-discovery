@@ -10,7 +10,7 @@ export async function GET(req: Request) {
   const rawPage = Number(searchParams.get("page") ?? 1);
   const page = Number.isFinite(rawPage) ? Math.min(Math.max(1, rawPage), 1000) : 1;
   const q = searchParams.get("q")?.slice(0, 100) ?? undefined;
-  const language = searchParams.get("language")?.slice(0, 10) ?? undefined;
+  const language = searchParams.getAll("language").map((l) => l.slice(0, 20));
   const sortParam = searchParams.get("sort");
   const sort: HubSort = sortParam === "members" || sortParam === "online" ? sortParam : "recent";
   const result = listHubs({
@@ -46,7 +46,7 @@ export async function readHubSubmission(req: Request): Promise<SubmitPayload | R
 export async function validateAndUpsert(body: SubmitPayload) {
   const problem = validateHubSubmission(body);
   if (problem) return Response.json({ error: problem }, { status: 400 });
-  const { hub_url, tags, language, bio, invite_code, canonical_payload, hub_pubkey, signature } = body;
+  const { hub_url, tags, languages, bio, invite_code, canonical_payload, hub_pubkey, signature } = body;
 
   // Replay protection: nonce must be within 5 minutes of now
   let parsed: { nonce?: unknown; theme_preview_url?: unknown } = {};
@@ -70,7 +70,7 @@ export async function validateAndUpsert(body: SubmitPayload) {
   const expected = buildCanonicalPayload({
     hub_url,
     tags: tags ?? [],
-    language: language ?? "en",
+    languages: languages ?? [],
     bio: bio ?? "",
     nonce: parsed.nonce,
     invite_code,
@@ -112,7 +112,7 @@ export async function validateAndUpsert(body: SubmitPayload) {
     invite_code: invite_code ?? null,
     bio: bio ?? "",
     tags: tags ?? [],
-    language: language ?? "en",
+    languages: languages ?? [],
     theme_preview_url: (theme_preview_url as string | undefined) ?? null,
   });
 

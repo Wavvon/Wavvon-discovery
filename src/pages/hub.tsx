@@ -63,7 +63,9 @@ export default async function HubDetailPage({
             </h1>
 
             <div className="flex flex-wrap items-center gap-2">
-              <Badge icon={null}>{languageName(hub.language)}</Badge>
+              {hub.languages.map((l) => (
+                <Badge key={l} icon={null}>{languageName(l)}</Badge>
+              ))}
               <Badge
                 icon={
                   <svg

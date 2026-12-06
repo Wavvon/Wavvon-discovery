@@ -10,7 +10,7 @@ const ok = {
   signature: "b".repeat(128),
   canonical_payload: "{}",
   tags: ["gaming"],
-  language: "en",
+  languages: ["en"],
   bio: "hi",
 };
 
@@ -27,7 +27,7 @@ describe("validateHubSubmission", () => {
 
   it("refuses oversized and mistyped fields", () => {
     expect(validateHubSubmission({ ...ok, bio: "x".repeat(501) })).not.toBeNull();
-    expect(validateHubSubmission({ ...ok, language: 5 })).not.toBeNull();
+    expect(validateHubSubmission({ ...ok, languages: "en" })).not.toBeNull();
     expect(validateHubSubmission({ ...ok, invite_code: "a/b" })).not.toBeNull();
     expect(validateHubSubmission({ ...ok, signature: "zz" })).not.toBeNull();
   });
@@ -67,9 +67,9 @@ describe("overWriteBudget", () => {
 
 describe("invite_code", () => {
   it("is signed when present and absent from the payload otherwise", () => {
-    const base = { hub_url: "u", tags: [], language: "en", bio: "", nonce: "n" };
+    const base = { hub_url: "u", tags: [], languages: ["en"], bio: "", nonce: "n" };
     expect(Object.keys(JSON.parse(buildCanonicalPayload({ ...base, invite_code: "abc" }))))
-      .toEqual(["bio", "hub_url", "invite_code", "language", "nonce", "tags"]);
+      .toEqual(["bio", "hub_url", "invite_code", "languages", "nonce", "tags"]);
     expect(buildCanonicalPayload({ ...base, invite_code: null })).toBe(buildCanonicalPayload(base));
   });
 
