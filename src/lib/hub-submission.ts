@@ -67,7 +67,7 @@ const hits = new Map<string, { count: number; reset: number }>();
  * a hub. The address is the proxy's `x-forwarded-for`, so this is only as
  * honest as the proxy in front.
  */
-// ponytail: in-memory, per process; a shared store if the site ever runs replicated.
+// In-memory, per process; a shared store if the site ever runs replicated.
 export function overWriteBudget(addr: string, now = Date.now()): boolean {
   if (hits.size > 10_000) {
     for (const [k, v] of hits) if (v.reset <= now) hits.delete(k);

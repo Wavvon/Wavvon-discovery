@@ -13,7 +13,7 @@ interface Ctx { params: Promise<{ id: string; index: string }> }
  * re-served, so that host sees this site instead of every visitor. Only URLs
  * a signed listing names are fetched: this is not an open proxy.
  */
-// ponytail: fetched per request, relying on Cache-Control downstream; store the bytes if traffic warrants.
+// Fetched per request, relying on Cache-Control downstream; store the bytes if traffic warrants.
 export async function GET(_req: Request, { params }: Ctx) {
   const { id, index } = await params;
   const src = getClient(id)?.doc.screenshots?.[Number(index)];
