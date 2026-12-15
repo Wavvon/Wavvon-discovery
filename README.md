@@ -1,6 +1,8 @@
 # Wavvon Discovery
 
-[![Build check](https://github.com/Wavvon/Wavvon-discovery/actions/workflows/build.yml/badge.svg)](https://github.com/Wavvon/Wavvon-discovery/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/tag/Wavvon/Wavvon-discovery?sort=semver&label=release)](https://github.com/Wavvon/Wavvon-discovery/tags)
+[![Build](https://github.com/Wavvon/Wavvon-discovery/actions/workflows/build.yml/badge.svg)](https://github.com/Wavvon/Wavvon-discovery/actions/workflows/build.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 The **optional public hub directory** for
 [Wavvon](https://github.com/Wavvon/Wavvon-docs) — an open-source, federated
@@ -34,8 +36,16 @@ Four public surfaces, plus the docs index that ties them together.
 - **Docs** (`/docs`) — an index over
   [Wavvon-docs](https://github.com/Wavvon/Wavvon-docs), with each page rendered
   here from its markdown source.
-- **Skins** — community `.wavvonskin` themes, signed by their authors and
-  served over the API to the Appearance tab of every client.
+- **Themes** (`/themes`) — in two sections. Themes for the Wavvon client are
+  signed `wavvon.theme` listings: the theme's metadata, a preview, and a
+  download URL with its SHA-256 (the directory never hosts the package); the
+  official client's theme picker reads them from `/api/themes`. Themes for
+  other clients are a signed name, client, description and link.
+- **Languages** (`/languages`) — signed `wavvon.lang` listings: a language
+  pack's code, name, description, coverage and the client version it was made
+  against, with a download URL and its SHA-256 (the directory never hosts the
+  pack). Served at `/api/languages`; republishing the same author key, code and
+  name updates the listing.
 
 The site never probes a hub. A listing that has gone stale is reported by
 whoever noticed, which costs nothing and scales with readers rather than with
@@ -49,36 +59,31 @@ Requires [Node 20+](https://nodejs.org).
 git clone https://github.com/Wavvon/Wavvon-discovery
 cd Wavvon-discovery
 npm install
-npm run dev
-# Open http://localhost:3000
+npm run dev        # http://localhost:3000; `npm run dev:css` in a second shell rebuilds styles on change
 ```
 
 Production:
 
 ```bash
-npm run build
-npm start
+npm run build      # public/styles.css + dist/server.js
+npm start          # PORT, default 3000
 ```
 
 State lives in a single SQLite database at `./data/discovery.db`
 (created automatically); set `WAVVON_DISCOVERY_DATA_DIR` to put it
 elsewhere. There is no cron job and no scheduled work of any kind.
 
-Documentation pages are fetched from the Wavvon-docs repository at build
-time and revalidated hourly. If that fetch fails the page says so and
-links to GitHub, so the site still builds with no network.
+Documentation pages are fetched from the Wavvon-docs repository on first
+view and kept for an hour. If that fetch fails the page says so and links
+to GitHub.
 
 Hubs choose which directory they announce to via the `discovery_url`
 setting in [Wavvon-server](https://github.com/Wavvon/Wavvon-server).
 
-> Note for contributors: this repo pins a Next.js version with breaking
-> changes from older releases. Read the bundled guide under
-> `node_modules/next/dist/docs/` before touching the App Router code.
-
 ## Tech
 
-Next.js (App Router) · React · TypeScript · Tailwind CSS · SQLite via
-better-sqlite3 · `@noble/ed25519` for signature verification.
+Hono · React (server rendering only) · TypeScript · Tailwind CSS · SQLite
+via better-sqlite3 · `@noble/ed25519` for signature verification.
 
 ```bash
 npx tsc --noEmit   # type check

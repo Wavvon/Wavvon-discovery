@@ -14,6 +14,14 @@ export function isHubUrl(value: unknown): value is string {
   return url.search === "" && url.hash === "" && !(value as string).includes("?") && !(value as string).includes("#");
 }
 
+/** A hub's theme preview may only be its own preview route: the card shows
+ *  the image, and an arbitrary URL would let a listing point readers anywhere. */
+export function isThemePreviewUrl(value: unknown, hubUrl: string): boolean {
+  if (typeof value !== "string") return false;
+  const prefix = `${hubUrl.replace(/\/+$/, "")}/hub/theme/`;
+  return value.startsWith(prefix) && /^[0-9a-f]{64}\/preview$/.test(value.slice(prefix.length));
+}
+
 /** Anything wrong with the submission's shape, as a message, or null. */
 export function validateHubSubmission(b: unknown): string | null {
   if (typeof b !== "object" || b === null) return "Body must be an object";
@@ -33,8 +41,12 @@ export function validateHubSubmission(b: unknown): string | null {
   ) {
     return "tags must be at most 10 strings of 32 characters or fewer";
   }
-  if (s.language !== undefined && !(typeof s.language === "string" && LANGUAGE_RE.test(s.language))) {
-    return "language must be a BCP-47 tag";
+  if (
+    s.languages !== undefined &&
+    !(Array.isArray(s.languages) && s.languages.length <= 5 &&
+      s.languages.every((l) => typeof l === "string" && LANGUAGE_RE.test(l)))
+  ) {
+    return "languages must be at most 5 BCP-47 tags";
   }
   if (s.bio !== undefined && !(typeof s.bio === "string" && s.bio.length <= 500)) {
     return "bio must be 500 characters or fewer";
@@ -55,7 +67,7 @@ const hits = new Map<string, { count: number; reset: number }>();
  * a hub. The address is the proxy's `x-forwarded-for`, so this is only as
  * honest as the proxy in front.
  */
-// ponytail: in-memory, per process; a shared store if the site ever runs replicated.
+// In-memory, per process; a shared store if the site ever runs replicated.
 export function overWriteBudget(addr: string, now = Date.now()): boolean {
   if (hits.size > 10_000) {
     for (const [k, v] of hits) if (v.reset <= now) hits.delete(k);

@@ -15,7 +15,7 @@ function seedHub(
     hub_url?: string;
     name?: string;
     tags?: string[];
-    language?: string;
+    languages?: string[];
     bio?: string;
     listed_at?: string;
   } = {},
@@ -23,7 +23,7 @@ function seedHub(
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO hubs (hub_pubkey, hub_url, name, description, icon, invite_only,
-      min_security_level, invite_code, bio, tags, language, listed_at, last_verified_at)
+      min_security_level, invite_code, bio, tags, languages, listed_at, last_verified_at)
     VALUES (?, ?, ?, NULL, NULL, 0, 0, NULL, ?, ?, ?, ?, ?)
   `).run(
     overrides.hub_pubkey ?? "pk_" + Math.random().toString(36).slice(2),
@@ -31,7 +31,7 @@ function seedHub(
     overrides.name ?? "Test Hub",
     overrides.bio ?? "",
     JSON.stringify(overrides.tags ?? []),
-    overrides.language ?? "en",
+    JSON.stringify(overrides.languages ?? ["en"]),
     overrides.listed_at ?? now,
     now,
   );
@@ -164,15 +164,15 @@ describe("listHubs — pagination with tag filter", () => {
 
 describe("listHubs — combined filters", () => {
   beforeEach(() => {
-    seedHub(db, { hub_pubkey: "pk_en_gaming", language: "en", tags: ["gaming"] });
-    seedHub(db, { hub_pubkey: "pk_de_gaming", language: "de", tags: ["gaming"] });
-    seedHub(db, { hub_pubkey: "pk_en_social", language: "en", tags: ["social"] });
+    seedHub(db, { hub_pubkey: "pk_en_gaming", languages: ["en"], tags: ["gaming"] });
+    seedHub(db, { hub_pubkey: "pk_de_gaming", languages: ["de"], tags: ["gaming"] });
+    seedHub(db, { hub_pubkey: "pk_en_social", languages: ["en", "de"], tags: ["social"] });
   });
 
   it("language filter scopes results", () => {
     const result = listHubs({ language: "de" });
-    expect(result.total).toBe(1);
-    expect(result.hubs[0].hub_pubkey).toBe("pk_de_gaming");
+    expect(result.total).toBe(2);
+    expect(result.hubs.map((h) => h.hub_pubkey).sort()).toEqual(["pk_de_gaming", "pk_en_social"]);
   });
 
   it("language + tag filter — intersection", () => {
@@ -187,7 +187,7 @@ describe("listHubs — sort by counts", () => {
     upsertHub({
       hub_pubkey: pk, hub_url: "https://" + pk, name: pk, description: null, icon: null,
       invite_only: false, min_security_level: 0, invite_code: null, bio: "", tags: [],
-      language: "en", member_count, online_count,
+      languages: ["en"], member_count, online_count,
     });
   }
 

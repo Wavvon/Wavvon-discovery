@@ -1,4 +1,7 @@
-import { lookup } from "node:dns/promises";
+import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from "node:dns";
+import { get as httpGet } from "node:http";
+import { get as httpsGet } from "node:https";
+import { isIP } from "node:net";
 import { isPrivateAddress } from "./identity";
 import type { InfoResponse } from "./types";
 
@@ -12,47 +15,71 @@ export function allowPrivateHubs(): boolean {
   return process.env.WAVVON_DISCOVERY_ALLOW_PRIVATE_HUBS === "true";
 }
 
+type LookupCb = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
+
+/**
+ * A `lookup` for http(s).request that refuses private addresses. It runs when
+ * the socket connects, on the very addresses it connects to: checking first
+ * and letting fetch resolve again would leave a DNS-rebinding window.
+ */
+export function publicOnlyLookup(resolve: typeof dnsLookup = dnsLookup) {
+  return (hostname: string, options: LookupOptions, callback: LookupCb) => {
+    resolve(hostname, { ...options, all: true }, (err, addrs) => {
+      if (err) return callback(err, []);
+      const list = addrs as LookupAddress[];
+      if (list.length === 0 || list.some((a) => isPrivateAddress(a.address))) {
+        return callback(Object.assign(new Error("private address"), { code: "EPRIVATE" }), []);
+      }
+      if (options.all) callback(null, list);
+      else callback(null, list[0].address, list[0].family);
+    });
+  };
+}
+
 /**
  * GET a URL on a publisher's behalf: no redirects, no private address, a
  * bounded body. The URL itself was already checked; this checks what its name
- * resolves to.
+ * resolves to, at connect time.
  */
-// ponytail: resolve-then-fetch leaves a DNS-rebinding window; pin the address with an undici dispatcher if the directory goes public at scale.
-export async function fetchCapped(
+export function fetchCapped(
   url: string,
   max: number,
   headers: Record<string, string> = {},
 ): Promise<{ bytes: Buffer; type: string | null }> {
-  if (!allowPrivateHubs()) {
-    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
-    const addrs = await lookup(host, { all: true });
-    if (addrs.length === 0 || addrs.some((a) => isPrivateAddress(a.address))) {
-      throw new Error("private address");
-    }
-  }
-  const res = await fetch(url, {
-    headers,
-    redirect: "manual",
-    cache: "no-store",
-    signal: AbortSignal.timeout(8000),
+  const target = new URL(url);
+  const guard = !allowPrivateHubs();
+  const literal = target.hostname.replace(/^\[|\]$/g, "");
+  // An IP literal never goes through lookup.
+  if (guard && isIP(literal) && isPrivateAddress(literal)) return Promise.reject(new Error("private address"));
+  const get = target.protocol === "https:" ? httpsGet : httpGet;
+  return new Promise((resolve, reject) => {
+    const req = get(target, { headers, timeout: 8000, ...(guard ? { lookup: publicOnlyLookup() } : {}) }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status < 200 || status > 299) {
+        res.resume();
+        return reject(new Error(`status ${status}`));
+      }
+      if (Number(res.headers["content-length"] ?? 0) > max) {
+        res.destroy();
+        return reject(new Error("too large"));
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("data", (chunk: Buffer) => {
+        size += chunk.byteLength;
+        if (size > max) {
+          res.destroy();
+          reject(new Error("too large"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => resolve({ bytes: Buffer.concat(chunks), type: res.headers["content-type"] ?? null }));
+      res.on("error", reject);
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", reject);
   });
-  if (!res.ok) throw new Error(`status ${res.status}`);
-  if (Number(res.headers.get("content-length") ?? 0) > max) throw new Error("too large");
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error("no body");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      throw new Error("too large");
-    }
-    chunks.push(value);
-  }
-  return { bytes: Buffer.concat(chunks), type: res.headers.get("content-type") };
 }
 
 async function fetchJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
