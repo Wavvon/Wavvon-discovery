@@ -1,6 +1,7 @@
 import { deleteIdentity, getIdentity } from "@/lib/identities-db";
+import { normalizeIdentityKey } from "@/lib/identity";
 import { keyParam } from "@/lib/links";
-import { chainForWrite, CONFLICT_ERROR, keepChain } from "@/lib/identity-chain";
+import { chainForWrite, CONFLICT_ERROR, inTurn, keepChain } from "@/lib/identity-chain";
 import { deleteMessage, pubkeyHex, verifyListingSignature } from "@/lib/signed-listing";
 
 interface Ctx {
@@ -22,6 +23,10 @@ export async function GET(_req: Request, { params }: Ctx) {
  */
 export async function DELETE(req: Request, { params }: Ctx) {
   const { pubkey } = await params;
+  return inTurn(normalizeIdentityKey(pubkey) ?? pubkey, () => remove(req, pubkey));
+}
+
+async function remove(req: Request, pubkey: string): Promise<Response> {
   const identity = getIdentity(pubkey);
   if (!identity) return Response.json({ error: "Not found" }, { status: 404 });
 

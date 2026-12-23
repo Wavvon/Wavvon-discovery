@@ -316,6 +316,19 @@ describe("a controlled identity", () => {
     // The retired controller cannot list it again with the old chain.
     expect((await publish(doc(c.id, { control: c.chain, listed_at: 3 }), c.controller)).status).toBe(409);
   });
+
+  it("is not held to a date an earlier controller published or removed with", async () => {
+    const far = Number.MAX_SAFE_INTEGER;
+    for (const removed of [false, true]) {
+      const c = await controlled();
+      expect((await publish(doc(c.id, { control: c.chain, listed_at: far }), c.controller)).status).toBe(201);
+      if (removed) await removeWith(c.id, await sign(deleteMessage("identity", c.id, far), c.controller));
+      const t = transfer(c);
+      expect((await publish(doc(c.id, { control: t.chain, listed_at: 5 }), t.controller)).status).toBe(201);
+      expect(getIdentity(c.id)?.listed_at).toBe(5);
+      expect((await publish(doc(c.id, { control: c.chain, listed_at: far }), c.controller)).status).toBe(409);
+    }
+  });
 });
 
 describe("a retired controller forking the chain", () => {
@@ -347,6 +360,7 @@ describe("a retired controller forking the chain", () => {
       publish(doc(id, { control: chain, listed_at }), key);
     return {
       id,
+      realKey: real.key,
       real: (at: number) => list([g, real.rec], real.key, at),
       fork: (at: number) => list([g, fork.rec], fork.key, at),
       longFork: (at: number) => list([g, fork.rec, fork2.rec], fork2.key, at),
@@ -372,5 +386,25 @@ describe("a retired controller forking the chain", () => {
     expect(getIdentity(c.id)).toBeNull();
     expect((await c.longFork(6)).status).toBe(409);
     expect(getIdentity(c.id)).toBeNull();
+  });
+
+  it("is caught when both branches publish at the same moment", async () => {
+    for (const known of ["none", "fork", "real"] as const) {
+      const c = await forked();
+      if (known !== "none") await c[known](1);
+      await Promise.all(known === "real" ? [c.real(5), c.fork(6)] : [c.fork(5), c.real(6)]);
+      expect(getIdentity(c.id), known).toBeNull();
+      expect((await c.fork(7)).status, known).toBe(409);
+      expect((await c.real(8)).status, known).toBe(409);
+    }
+  });
+
+  it("is caught when it arrives during a delete", async () => {
+    const c = await forked();
+    await c.real(1);
+    const sig = await sign(deleteMessage("identity", c.id, 1), c.realKey);
+    await Promise.all([remove(c.id, sig), c.fork(5)]);
+    expect(getIdentity(c.id)).toBeNull();
+    expect((await c.real(8)).status).toBe(409);
   });
 });

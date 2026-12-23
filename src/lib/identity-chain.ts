@@ -1,6 +1,6 @@
-import { compareChains, IdentityConflictError, verifyControlChain, type ControlChain, type ControlRecord } from "@wavvon/sdk";
+import { compareChains, controlRecordHash, IdentityConflictError, verifyControlChain, type ControlChain, type ControlRecord } from "@wavvon/sdk";
 import { getDb } from "./db";
-import { deleteIdentity } from "./identities-db";
+import { forgetIdentity } from "./identities-db";
 
 /* A controlled identity's listing names the identity id and is signed by the
  * controller at the head of the chain it carries (invite-directory.md §1).
@@ -17,6 +17,22 @@ export const CONFLICT_ERROR =
   "Two control chains disagree on who controls this identity, so the directory lists neither";
 
 export const MAX_CONTROL_RECORDS = 64;
+
+const turns = new Map<string, Promise<unknown>>();
+
+/** Runs the writes for one key one at a time. Judging a chain and checking a
+ *  signature both wait, and a conflict recorded in between would be undone by
+ *  a write judged before it. */
+export async function inTurn<T>(pubkey: string, write: () => Promise<T>): Promise<T> {
+  const mine = (turns.get(pubkey) ?? Promise.resolve()).then(write);
+  const settled = mine.catch(() => {});
+  turns.set(pubkey, settled);
+  try {
+    return await mine;
+  } finally {
+    if (turns.get(pubkey) === settled) turns.delete(pubkey);
+  }
+}
 
 /** The verified chain for `idHex`, or null when `records` is not one. */
 export async function chainFor(idHex: string, records: unknown): Promise<ControlChain | null> {
@@ -52,12 +68,20 @@ function holdConflict(pubkey: string, rival: ControlChain): void {
       pubkey,
       JSON.stringify(rival.records)
     );
-    deleteIdentity(pubkey);
+    forgetIdentity(pubkey);
   })();
 }
 
-/** Keeps `chain`, which `chainForWrite` has judged to follow on from what is held. */
+/** Keeps `chain`, which `chainForWrite` has judged to follow on from what is
+ *  held. A new head starts afresh: the dates an earlier controller published
+ *  with do not bind it, or a retired one could date its listing far ahead and
+ *  shut the owner out. Its old listings carry a chain that is stale now. */
 export function keepChain(pubkey: string, chain: ControlChain): void {
+  const held = getDb().prepare("SELECT control FROM identity_chains WHERE pubkey = ?").get(pubkey) as
+    | { control: string }
+    | undefined;
+  const head = held && (JSON.parse(held.control) as ControlRecord[]).at(-1);
+  if (head && controlRecordHash(head) !== controlRecordHash(chain.head)) forgetIdentity(pubkey);
   getDb()
     .prepare(
       `INSERT INTO identity_chains (pubkey, head_seq, control) VALUES (?,?,?)
