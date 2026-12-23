@@ -1,3 +1,4 @@
+import { MAX_CONTROL_RECORDS } from "./identity-chain";
 import type { IdentityDoc } from "./types";
 
 export const MAX_IDENTITY_BYTES = 32768;
@@ -123,6 +124,10 @@ export function validateIdentity(doc: unknown, payloadBytes: number): string | n
   }
   if (routes[0] === "home_hub" && !isHttpUrl(contact.home_hub)) {
     return "contact.home_hub must be an http(s) URL";
+  }
+
+  if (d.control !== undefined && (!Array.isArray(d.control) || d.control.length === 0 || d.control.length > MAX_CONTROL_RECORDS)) {
+    return `control must be a control chain of 1 to ${MAX_CONTROL_RECORDS} records`;
   }
 
   if (d.app !== undefined) {

@@ -65,7 +65,7 @@ app.use("/api/*", async (c, next) => {
   await next();
   c.header("Access-Control-Allow-Origin", "*");
   c.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  c.header("Access-Control-Allow-Headers", "content-type, x-wavvon-signature");
+  c.header("Access-Control-Allow-Headers", "content-type, x-wavvon-signature, x-wavvon-control");
   c.header("Access-Control-Max-Age", "86400");
 });
 app.options("/api/*", (c) => c.body(null, 204));

@@ -1,6 +1,7 @@
 import { listIdentities, registerIdentity } from "@/lib/identities-db";
 import { normalizeIdentityKey, validateIdentity } from "@/lib/identity";
-import { verifyListingSignature } from "@/lib/signed-listing";
+import { chainForWrite, keepChain } from "@/lib/identity-chain";
+import { pubkeyHex, verifyListingSignature } from "@/lib/signed-listing";
 import type { IdentityDoc, RegisterClientPayload } from "@/lib/types";
 
 export async function GET(req: Request) {
@@ -37,13 +38,25 @@ export async function POST(req: Request) {
   const problem = validateIdentity(doc, Buffer.byteLength(payload, "utf8"));
   if (problem) return Response.json({ error: problem }, { status: 400 });
 
-  if (!(await verifyListingSignature(payload, sig, doc.pubkey))) {
+  const pubkey = normalizeIdentityKey(doc.pubkey)!;
+  const judged = await chainForWrite(pubkey, pubkeyHex(pubkey), doc.control);
+  if (judged === "invalid") {
+    return Response.json({ error: "control is not a valid control chain for this identity" }, { status: 403 });
+  }
+  if (judged === "stale") {
+    return Response.json({ error: "This control chain does not follow on from the one already known for this identity" }, { status: 409 });
+  }
+  if (judged.chain && doc.control === undefined) {
+    return Response.json({ error: "This identity is controlled: its listing must carry its control chain" }, { status: 403 });
+  }
+  const signer = judged.chain ? judged.chain.headController : doc.pubkey;
+  if (!(await verifyListingSignature(payload, sig, signer))) {
     return Response.json({ error: "Invalid signature" }, { status: 403 });
   }
 
-  const pubkey = normalizeIdentityKey(doc.pubkey)!;
   if (!registerIdentity(pubkey, doc, payload)) {
     return Response.json({ error: "A listing for this key at least as new was already published or removed" }, { status: 409 });
   }
+  if (judged.chain) keepChain(pubkey, judged.chain);
   return Response.json({ ok: true, pubkey }, { status: 201 });
 }
