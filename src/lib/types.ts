@@ -1,3 +1,4 @@
+import type { ControlRecord } from "@wavvon/sdk";
 export interface HubListing {
   hub_pubkey: string;
   hub_url: string;
@@ -132,6 +133,8 @@ export interface IdentityDoc {
   contact: { home_hub?: string; endpoint?: string };
   app?: { commands?: IdentityCommand[]; mini_app?: boolean };
   listed_at: number;
+  /** A controlled identity's control chain, genesis first; `pubkey` is then the identity id. */
+  control?: ControlRecord[];
 }
 
 export interface IdentityListItem {

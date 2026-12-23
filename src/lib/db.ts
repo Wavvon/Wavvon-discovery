@@ -94,6 +94,12 @@ function migrate(db: Database.Database) {
       pubkey    TEXT PRIMARY KEY,
       listed_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS identity_chains (
+      pubkey   TEXT PRIMARY KEY,
+      head_seq INTEGER NOT NULL,
+      control  TEXT NOT NULL
+    );
   `);
 
   // Theme listings (themes.md §5), keyed by author and name: see themes-db.ts.

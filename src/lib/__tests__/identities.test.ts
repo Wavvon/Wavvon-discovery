@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import Database from "better-sqlite3";
 import * as ed from "@noble/ed25519";
+import { buildGenesisRecord, buildTransferRecord, seedSigner, type ControlRecord } from "@wavvon/sdk";
 import { initDb } from "../db";
 import { getIdentity, listIdentities } from "../identities-db";
 import { isHttpUrl, isPublicHttpsUrl, validateIdentity } from "../identity";
@@ -233,5 +234,86 @@ describe("removing an identity", () => {
     expect(getIdentity(hex)).toBeNull();
     // The owner, publishing something newer, is listed again.
     expect((await publish(doc(hex, { listed_at: 2 }), secretKey)).status).toBe(201);
+  });
+});
+
+describe("a controlled identity", () => {
+  // Genesis signs record 0 and is dropped; the controller signs listings.
+  async function controlled() {
+    const genesis = ed.utils.randomSecretKey();
+    const controller = ed.utils.randomSecretKey();
+    const g = buildGenesisRecord(
+      seedSigner(genesis),
+      seedSigner(controller).publicKey,
+      seedSigner(ed.utils.randomSecretKey()).publicKey,
+      1
+    );
+    return { id: g.identity_id, genesis, controller, chain: [g] as ControlRecord[] };
+  }
+
+  function transfer(c: { chain: ControlRecord[]; controller: Uint8Array }) {
+    const next = ed.utils.randomSecretKey();
+    const subkey = seedSigner(ed.utils.randomSecretKey()).publicKey;
+    const rec = buildTransferRecord({
+      prev: c.chain.at(-1)!,
+      outgoing: seedSigner(c.controller),
+      newControllerPubkey: seedSigner(next).publicKey,
+      newSubkey: subkey,
+      carriedSubkeys: [c.chain.at(-1)!.controller_subkey, subkey],
+      carriedRecords: [],
+      issuedAt: 2,
+    });
+    return { chain: [...c.chain, rec], controller: next };
+  }
+
+  function removeWith(hex: string, sig: string, control?: ControlRecord[]) {
+    const headers: Record<string, string> = { "x-wavvon-signature": sig };
+    if (control) headers["x-wavvon-control"] = Buffer.from(JSON.stringify(control)).toString("base64url");
+    const req = new Request(`http://localhost/api/identities/${hex}`, { method: "DELETE", headers });
+    return DELETE(req, { params: Promise.resolve({ pubkey: hex }) });
+  }
+
+  it("is listed under its id when the head controller signs with the chain", async () => {
+    const c = await controlled();
+    const res = await publish(doc(c.id, { control: c.chain }), c.controller);
+    expect(res.status).toBe(201);
+    expect(getIdentity(c.id)?.doc.control).toHaveLength(1);
+  });
+
+  it("refuses a listing signed by anything but the head controller", async () => {
+    const c = await controlled();
+    expect((await publish(doc(c.id, { control: c.chain }), c.genesis)).status).toBe(403);
+    expect(getIdentity(c.id)).toBeNull();
+  });
+
+  it("refuses a chain that is not this id's", async () => {
+    const c = await controlled();
+    const other = await controlled();
+    expect((await publish(doc(c.id, { control: other.chain }), other.controller)).status).toBe(403);
+  });
+
+  it("refuses a retired controller once a longer chain is known, and a listing without the chain", async () => {
+    const c = await controlled();
+    const t = transfer(c);
+    expect((await publish(doc(c.id, { control: t.chain }), t.controller)).status).toBe(201);
+
+    // The old controller, with the chain as it stood before the transfer.
+    expect((await publish(doc(c.id, { control: c.chain, listed_at: 5 }), c.controller)).status).toBe(409);
+    expect((await publish(doc(c.id, { listed_at: 5 }), c.controller)).status).toBe(403);
+    expect(getIdentity(c.id)?.listed_at).toBe(1);
+  });
+
+  it("is removed by the head controller, also with a chain newer than the listing's", async () => {
+    const c = await controlled();
+    await publish(doc(c.id, { control: c.chain }), c.controller);
+    const t = transfer(c);
+    const message = deleteMessage("identity", c.id, 1);
+
+    expect((await removeWith(c.id, await sign(message, t.controller))).status).toBe(403);
+    expect((await removeWith(c.id, await sign(message, c.controller), t.chain)).status).toBe(403);
+    expect((await removeWith(c.id, await sign(message, t.controller), t.chain)).status).toBe(200);
+    expect(getIdentity(c.id)).toBeNull();
+    // The retired controller cannot list it again with the old chain.
+    expect((await publish(doc(c.id, { control: c.chain, listed_at: 3 }), c.controller)).status).toBe(409);
   });
 });
