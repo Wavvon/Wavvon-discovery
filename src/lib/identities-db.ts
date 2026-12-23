@@ -70,6 +70,14 @@ export function registerIdentity(pubkey: string, doc: IdentityDoc, payload: stri
   return true;
 }
 
+/** Removes the listing and every date kept for the key. Only for a key whose
+ *  old listings its control chain already refuses. */
+export function forgetIdentity(pubkey: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM identities WHERE pubkey = ?").run(pubkey);
+  db.prepare("DELETE FROM identity_tombstones WHERE pubkey = ?").run(pubkey);
+}
+
 export function deleteIdentity(pubkey: string): boolean {
   const db = getDb();
   return db.transaction(() => {

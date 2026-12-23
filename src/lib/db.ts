@@ -100,6 +100,12 @@ function migrate(db: Database.Database) {
       head_seq INTEGER NOT NULL,
       control  TEXT NOT NULL
     );
+
+    -- A second valid chain that conflicts with the one in identity_chains.
+    CREATE TABLE IF NOT EXISTS identity_rival_chains (
+      pubkey   TEXT PRIMARY KEY,
+      control  TEXT NOT NULL
+    );
   `);
 
   // Theme listings (themes.md §5), keyed by author and name: see themes-db.ts.
