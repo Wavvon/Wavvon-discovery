@@ -86,8 +86,11 @@ export function clientAddress(headers: Headers): string {
 }
 
 /** The request body as JSON, refusing anything over the cap before parsing it. */
-export async function readSubmission(req: Request): Promise<{ body: unknown } | { error: string; status: number }> {
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_SUBMISSION_BYTES) {
+export async function readSubmission(
+  req: Request,
+  max = MAX_SUBMISSION_BYTES
+): Promise<{ body: unknown } | { error: string; status: number }> {
+  if (Number(req.headers.get("content-length") ?? 0) > max) {
     return { error: "Body too large", status: 413 };
   }
   const chunks: Uint8Array[] = [];
@@ -97,7 +100,7 @@ export async function readSubmission(req: Request): Promise<{ body: unknown } | 
     const chunk = reader ? await reader.read() : { done: true as const, value: undefined };
     if (chunk.done) break;
     size += chunk.value.byteLength;
-    if (size > MAX_SUBMISSION_BYTES) {
+    if (size > max) {
       await reader!.cancel();
       return { error: "Body too large", status: 413 };
     }

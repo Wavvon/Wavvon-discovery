@@ -18,6 +18,9 @@ export const CONFLICT_ERROR =
 
 export const MAX_CONTROL_RECORDS = 256;
 
+/** A request that carries a chain: 256 records with a recovery or two stay well below it. */
+export const MAX_CHAIN_BODY_BYTES = 1024 * 1024;
+
 const turns = new Map<string, Promise<unknown>>();
 
 /** Runs the writes for one key one at a time. Judging a chain and checking a

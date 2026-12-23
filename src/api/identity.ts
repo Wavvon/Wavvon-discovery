@@ -1,7 +1,8 @@
 import { deleteIdentity, getIdentity } from "@/lib/identities-db";
 import { normalizeIdentityKey } from "@/lib/identity";
 import { keyParam } from "@/lib/links";
-import { chainForWrite, CONFLICT_ERROR, inTurn, keepChain } from "@/lib/identity-chain";
+import { readSubmission } from "@/lib/hub-submission";
+import { chainForWrite, CONFLICT_ERROR, inTurn, keepChain, MAX_CHAIN_BODY_BYTES } from "@/lib/identity-chain";
 import { deleteMessage, pubkeyHex, verifyListingSignature } from "@/lib/signed-listing";
 
 interface Ctx {
@@ -18,8 +19,9 @@ export async function GET(_req: Request, { params }: Ctx) {
 /**
  * The caller signs `deleteMessage` over the bare-hex key, as it appears in
  * the URL: with that same key, or for a controlled identity with the head
- * controller of the chain that stands, which `x-wavvon-control`
- * (base64url JSON) may extend when the controller changed since the listing.
+ * controller of the chain that stands, which `{"control": [...]}` in the body
+ * may extend when the controller changed since the listing. A chain grows with
+ * every change of the guardians, too long for a header soon.
  */
 export async function DELETE(req: Request, { params }: Ctx) {
   const { pubkey } = await params;
@@ -34,17 +36,14 @@ async function remove(req: Request, pubkey: string): Promise<Response> {
   if (!sig) return Response.json({ error: "Missing x-wavvon-signature" }, { status: 401 });
 
   let carried: unknown;
-  const control = req.headers.get("x-wavvon-control");
-  if (control) {
-    try {
-      carried = JSON.parse(Buffer.from(control, "base64url").toString("utf8"));
-    } catch {
-      return Response.json({ error: "x-wavvon-control is not base64url JSON" }, { status: 400 });
-    }
+  if (req.body) {
+    const read = await readSubmission(req, MAX_CHAIN_BODY_BYTES);
+    if ("error" in read) return Response.json({ error: read.error }, { status: read.status });
+    carried = (read.body as { control?: unknown } | null)?.control;
   }
   const judged = await chainForWrite(identity.pubkey, pubkeyHex(identity.pubkey), carried);
   if (judged === "invalid") {
-    return Response.json({ error: "x-wavvon-control is not a valid control chain for this identity" }, { status: 403 });
+    return Response.json({ error: "control is not a valid control chain for this identity" }, { status: 403 });
   }
   if (judged === "conflict") return Response.json({ error: CONFLICT_ERROR }, { status: 409 });
   if (judged === "stale") {

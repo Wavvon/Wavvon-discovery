@@ -84,12 +84,14 @@ function validList(value: unknown, re: RegExp, max: number): value is string[] {
   return Array.isArray(value) && value.length <= max && value.every((v) => typeof v === "string" && re.test(v));
 }
 
-/** Anything wrong with the document, as a message, or null if it is fine. */
+/** Anything wrong with the document, as a message, or null if it is fine.
+ *  Its size is what the person wrote: the control chain has its own limit. */
 export function validateIdentity(doc: unknown, payloadBytes: number): string | null {
-  if (payloadBytes > MAX_IDENTITY_BYTES) return "payload must be 32 KB or smaller";
   if (typeof doc !== "object" || doc === null) return "payload is not an object";
 
   const d = doc as Partial<IdentityDoc>;
+  const chainBytes = d.control === undefined ? 0 : Buffer.byteLength(JSON.stringify(d.control), "utf8");
+  if (payloadBytes - chainBytes > MAX_IDENTITY_BYTES) return "payload must be 32 KB or smaller";
   if (d.format !== "wavvon.identity") return "Invalid format field";
   if (d.version !== 1) return "Unsupported version";
   if (typeof d.pubkey !== "string" || normalizeIdentityKey(d.pubkey) === null) {

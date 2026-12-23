@@ -268,8 +268,8 @@ describe("a controlled identity", () => {
 
   function removeWith(hex: string, sig: string, control?: ControlRecord[]) {
     const headers: Record<string, string> = { "x-wavvon-signature": sig };
-    if (control) headers["x-wavvon-control"] = Buffer.from(JSON.stringify(control)).toString("base64url");
-    const req = new Request(`http://localhost/api/identities/${hex}`, { method: "DELETE", headers });
+    const body = control && JSON.stringify({ control });
+    const req = new Request(`http://localhost/api/identities/${hex}`, { method: "DELETE", headers, body });
     return DELETE(req, { params: Promise.resolve({ pubkey: hex }) });
   }
 
@@ -279,6 +279,18 @@ describe("a controlled identity", () => {
     expect(res.status).toBe(201);
     expect(getIdentity(c.id)?.doc.control).toHaveLength(1);
   });
+
+  it("lists and removes an identity whose chain is as long as it may be", async () => {
+    let c: { id: string; chain: ControlRecord[]; controller: Uint8Array } = await controlled();
+    while (c.chain.length < 256) c = { id: c.id, ...transfer(c as never) };
+    const res = await publish(doc(c.id, { control: c.chain }), c.controller);
+    expect(res.status).toBe(201);
+    const listed = getIdentity(c.id)!;
+    const message = deleteMessage("identity", c.id, listed.listed_at);
+    const sig = Buffer.from(seedSigner(c.controller).sign(new TextEncoder().encode(message))).toString("base64url");
+    expect((await removeWith(c.id, sig, c.chain)).status).toBe(200);
+    expect(getIdentity(c.id)).toBeNull();
+  }, 60_000);
 
   it("refuses a listing signed by anything but the head controller", async () => {
     const c = await controlled();
