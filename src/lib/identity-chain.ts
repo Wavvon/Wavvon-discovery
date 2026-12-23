@@ -16,7 +16,7 @@ import { forgetIdentity } from "./identities-db";
 export const CONFLICT_ERROR =
   "Two control chains disagree on who controls this identity, so the directory lists neither";
 
-export const MAX_CONTROL_RECORDS = 64;
+export const MAX_CONTROL_RECORDS = 256;
 
 const turns = new Map<string, Promise<unknown>>();
 

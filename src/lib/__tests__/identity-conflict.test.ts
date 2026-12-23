@@ -37,15 +37,7 @@ function record(kind: string, prev: ControlRecord | null, issued_at: number): Co
 
 const genesis = record("genesis", null, 1);
 const [one, two] = [record("transfer", genesis, 2), record("transfer", genesis, 3)];
-const [low, high] = [controlRecordHash(one), controlRecordHash(two)].sort();
-
-/** A recovery off genesis whose hash satisfies `ok`. */
-function recovery(ok: (hash: string) => boolean): ControlRecord {
-  for (let at = 10; ; at++) {
-    const rec = record("recovery", genesis, at);
-    if (ok(controlRecordHash(rec))) return rec;
-  }
-}
+const recovered = record("recovery", genesis, 10);
 
 beforeEach(async () => {
   initDb(new Database(":memory:"));
@@ -56,7 +48,7 @@ beforeEach(async () => {
 });
 
 it("a recovery that wins over both chains ends the conflict", async () => {
-  const winner = await chainForWrite(KEY, ID, [genesis, recovery((h) => h < low!)]);
+  const winner = await chainForWrite(KEY, ID, [genesis, recovered]);
   if (typeof winner === "string") throw new Error(winner);
   keepChain(KEY, winner.chain!);
   expect((await knownChain(KEY, ID))!.head.kind).toBe("recovery");
@@ -66,9 +58,20 @@ it("a recovery that wins over both chains ends the conflict", async () => {
   expect(await chainForWrite(KEY, ID, [genesis, two])).toBe("stale");
 });
 
-it("one that wins over only one of them, or builds on one of them, does not", async () => {
-  const between = recovery((h) => h > low! && h < high!);
-  expect(await chainForWrite(KEY, ID, [genesis, between])).toBe("conflict");
+it("one that builds on one of them does not", async () => {
   expect(await chainForWrite(KEY, ID, [genesis, one, record("recovery", one, 20)])).toBe("conflict");
   expect(await chainForWrite(KEY, ID, undefined)).toBe("conflict");
+});
+
+it("a recovery wins over a longer branch of transfers, and is not undone by one", async () => {
+  const key = `${KEY}-longer`;
+  const long = [genesis, one];
+  while (long.length < 5) long.push(record("transfer", long.at(-1)!, 10 + long.length));
+  const held = await chainForWrite(key, ID, long);
+  if (typeof held === "string") throw new Error(held);
+  keepChain(key, held.chain!);
+  const winner = await chainForWrite(key, ID, [genesis, recovered]);
+  if (typeof winner === "string") throw new Error(winner);
+  keepChain(key, winner.chain!);
+  expect(await chainForWrite(key, ID, long)).toBe("stale");
 });

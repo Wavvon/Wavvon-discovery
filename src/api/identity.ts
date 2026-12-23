@@ -18,7 +18,7 @@ export async function GET(_req: Request, { params }: Ctx) {
 /**
  * The caller signs `deleteMessage` over the bare-hex key, as it appears in
  * the URL: with that same key, or for a controlled identity with the head
- * controller of the longest chain known, which `x-wavvon-control`
+ * controller of the chain that stands, which `x-wavvon-control`
  * (base64url JSON) may extend when the controller changed since the listing.
  */
 export async function DELETE(req: Request, { params }: Ctx) {
