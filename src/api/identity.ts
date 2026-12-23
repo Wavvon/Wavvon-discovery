@@ -1,6 +1,6 @@
 import { deleteIdentity, getIdentity } from "@/lib/identities-db";
 import { keyParam } from "@/lib/links";
-import { chainForWrite, keepChain } from "@/lib/identity-chain";
+import { chainForWrite, CONFLICT_ERROR, keepChain } from "@/lib/identity-chain";
 import { deleteMessage, pubkeyHex, verifyListingSignature } from "@/lib/signed-listing";
 
 interface Ctx {
@@ -41,6 +41,7 @@ export async function DELETE(req: Request, { params }: Ctx) {
   if (judged === "invalid") {
     return Response.json({ error: "x-wavvon-control is not a valid control chain for this identity" }, { status: 403 });
   }
+  if (judged === "conflict") return Response.json({ error: CONFLICT_ERROR }, { status: 409 });
   if (judged === "stale") {
     return Response.json({ error: "This control chain does not follow on from the one already known for this identity" }, { status: 409 });
   }

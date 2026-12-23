@@ -319,7 +319,7 @@ describe("a controlled identity", () => {
 });
 
 describe("a retired controller forking the chain", () => {
-  it("cannot take the listing over, however long its branch", async () => {
+  async function forked() {
     const genesisKey = ed.utils.randomSecretKey();
     const k0 = ed.utils.randomSecretKey();
     const s0 = seedSigner(ed.utils.randomSecretKey()).publicKey;
@@ -339,17 +339,38 @@ describe("a retired controller forking the chain", () => {
       });
       return { rec, key: next, sub };
     };
+    // K0, retired by the real transfer, signs a second one off genesis, and extends it.
     const real = step(g, k0, s0);
-    expect((await publish(doc(id, { control: [g, real.rec] }), real.key)).status).toBe(201);
-
-    // K0, retired by the transfer, signs a second transfer off genesis, and extends it.
     const fork = step(g, k0, s0);
     const fork2 = step(fork.rec, fork.key, fork.sub);
-    expect((await publish(doc(id, { control: [g, fork.rec], listed_at: 5 }), fork.key)).status).toBe(409);
-    expect((await publish(doc(id, { control: [g, fork.rec, fork2.rec], listed_at: 6 }), fork2.key)).status).toBe(409);
-    expect(getIdentity(id)?.listed_at).toBe(1);
+    const list = (chain: ControlRecord[], key: Uint8Array, listed_at: number) =>
+      publish(doc(id, { control: chain, listed_at }), key);
+    return {
+      id,
+      real: (at: number) => list([g, real.rec], real.key, at),
+      fork: (at: number) => list([g, fork.rec], fork.key, at),
+      longFork: (at: number) => list([g, fork.rec, fork2.rec], fork2.key, at),
+    };
+  }
 
-    // The real controller still publishes.
-    expect((await publish(doc(id, { control: [g, real.rec], listed_at: 7 }), real.key)).status).toBe(201);
+  it("takes the listing out, and neither branch lists the identity again", async () => {
+    const c = await forked();
+    expect((await c.real(1)).status).toBe(201);
+    const refused = await c.longFork(5);
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toMatch(/lists neither/);
+    expect(getIdentity(c.id)).toBeNull();
+    expect((await c.fork(6)).status).toBe(409);
+    expect((await c.real(7)).status).toBe(409);
+    expect(getIdentity(c.id)).toBeNull();
+  });
+
+  it("does not keep a place it took before the real controller published", async () => {
+    const c = await forked();
+    expect((await c.fork(1)).status).toBe(201);
+    expect((await c.real(5)).status).toBe(409);
+    expect(getIdentity(c.id)).toBeNull();
+    expect((await c.longFork(6)).status).toBe(409);
+    expect(getIdentity(c.id)).toBeNull();
   });
 });
