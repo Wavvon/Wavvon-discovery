@@ -44,7 +44,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "control is not a valid control chain for this identity" }, { status: 403 });
   }
   if (judged === "stale") {
-    return Response.json({ error: "A longer control chain for this identity is already known" }, { status: 409 });
+    return Response.json({ error: "This control chain does not follow on from the one already known for this identity" }, { status: 409 });
   }
   if (judged.chain && doc.control === undefined) {
     return Response.json({ error: "This identity is controlled: its listing must carry its control chain" }, { status: 403 });

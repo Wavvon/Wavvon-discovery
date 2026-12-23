@@ -42,7 +42,7 @@ export async function DELETE(req: Request, { params }: Ctx) {
     return Response.json({ error: "x-wavvon-control is not a valid control chain for this identity" }, { status: 403 });
   }
   if (judged === "stale") {
-    return Response.json({ error: "A longer control chain for this identity is already known" }, { status: 409 });
+    return Response.json({ error: "This control chain does not follow on from the one already known for this identity" }, { status: 409 });
   }
 
   const signer = judged.chain ? judged.chain.headController : identity.pubkey;

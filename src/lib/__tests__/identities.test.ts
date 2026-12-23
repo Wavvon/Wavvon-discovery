@@ -317,3 +317,39 @@ describe("a controlled identity", () => {
     expect((await publish(doc(c.id, { control: c.chain, listed_at: 3 }), c.controller)).status).toBe(409);
   });
 });
+
+describe("a retired controller forking the chain", () => {
+  it("cannot take the listing over, however long its branch", async () => {
+    const genesisKey = ed.utils.randomSecretKey();
+    const k0 = ed.utils.randomSecretKey();
+    const s0 = seedSigner(ed.utils.randomSecretKey()).publicKey;
+    const g = buildGenesisRecord(seedSigner(genesisKey), seedSigner(k0).publicKey, s0, 1);
+    const id = g.identity_id;
+    const step = (prev: ControlRecord, out: Uint8Array, prevSub: string) => {
+      const next = ed.utils.randomSecretKey();
+      const sub = seedSigner(ed.utils.randomSecretKey()).publicKey;
+      const rec = buildTransferRecord({
+        prev,
+        outgoing: seedSigner(out),
+        newControllerPubkey: seedSigner(next).publicKey,
+        newSubkey: sub,
+        carriedSubkeys: [prevSub, sub],
+        carriedRecords: [],
+        issuedAt: 2,
+      });
+      return { rec, key: next, sub };
+    };
+    const real = step(g, k0, s0);
+    expect((await publish(doc(id, { control: [g, real.rec] }), real.key)).status).toBe(201);
+
+    // K0, retired by the transfer, signs a second transfer off genesis, and extends it.
+    const fork = step(g, k0, s0);
+    const fork2 = step(fork.rec, fork.key, fork.sub);
+    expect((await publish(doc(id, { control: [g, fork.rec], listed_at: 5 }), fork.key)).status).toBe(409);
+    expect((await publish(doc(id, { control: [g, fork.rec, fork2.rec], listed_at: 6 }), fork2.key)).status).toBe(409);
+    expect(getIdentity(id)?.listed_at).toBe(1);
+
+    // The real controller still publishes.
+    expect((await publish(doc(id, { control: [g, real.rec], listed_at: 7 }), real.key)).status).toBe(201);
+  });
+});
