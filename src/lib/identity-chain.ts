@@ -1,4 +1,5 @@
-import { compareChains, controlRecordHash, IdentityConflictError, verifyControlChain, type ControlChain, type ControlRecord } from "@wavvon/sdk";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { compareChains, ControlChain, controlRecordHash, IdentityConflictError, type ControlRecord } from "@wavvon/sdk";
 import { getDb } from "./db";
 import { forgetIdentity } from "./identities-db";
 
@@ -16,7 +17,10 @@ import { forgetIdentity } from "./identities-db";
 export const CONFLICT_ERROR =
   "Two control chains disagree on who controls this identity, so the directory lists neither";
 
-export const MAX_CONTROL_RECORDS = 64;
+export const MAX_CONTROL_RECORDS = 256;
+
+/** A request that carries a chain: 256 records with a recovery or two stay well below it. */
+export const MAX_CHAIN_BODY_BYTES = 1024 * 1024;
 
 const turns = new Map<string, Promise<unknown>>();
 
@@ -34,11 +38,19 @@ export async function inTurn<T>(pubkey: string, write: () => Promise<T>): Promis
   }
 }
 
-/** The verified chain for `idHex`, or null when `records` is not one. */
+/** The verified chain for `idHex`, or null when `records` is not one. A long
+ *  chain takes a second of CPU, so the site answers others between records. */
 export async function chainFor(idHex: string, records: unknown): Promise<ControlChain | null> {
   if (!Array.isArray(records) || records.length === 0 || records.length > MAX_CONTROL_RECORDS) return null;
   try {
-    return await verifyControlChain(idHex, records as ControlRecord[]);
+    const [first, ...rest] = records as ControlRecord[];
+    const chain = ControlChain.fromGenesis(first);
+    if (chain.identityId !== idHex) return null;
+    for (const record of rest) {
+      await nextTurn();
+      await chain.push(record);
+    }
+    return chain;
   } catch {
     return null;
   }
@@ -108,7 +120,8 @@ export async function chainForWrite(
   const known = await knownChain(pubkey, idHex);
   const rival = await heldChain("identity_rival_chains", pubkey, idHex);
   if (carried === undefined) return rival ? "conflict" : { chain: known };
-  const chain = await chainFor(idHex, carried);
+  const same = known !== null && JSON.stringify(carried) === JSON.stringify(known.records);
+  const chain = same ? known : await chainFor(idHex, carried);
   if (!chain) return "invalid";
   if (!known) return { chain };
   if (rival) return replaces(known, chain) && replaces(rival, chain) ? { chain } : "conflict";

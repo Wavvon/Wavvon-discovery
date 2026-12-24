@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import Database from "better-sqlite3";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
 import * as ed from "@noble/ed25519";
 import { buildGenesisRecord, buildTransferRecord, seedSigner, type ControlRecord } from "@wavvon/sdk";
 import { initDb } from "../db";
@@ -40,10 +42,15 @@ async function sign(message: string, secretKey: Uint8Array): Promise<string> {
   return b64url(await ed.signAsync(new TextEncoder().encode(message), secretKey));
 }
 
+// Each request from its own address: the write budget has its own test.
+let caller = 0;
+const from = () => ({ "x-forwarded-for": `10.0.0.${++caller}` });
+
 async function publish(d: IdentityDoc, secretKey: Uint8Array, sigOver?: string) {
   const payload = JSON.stringify(d);
   const req = new Request("http://localhost/api/identities", {
     method: "POST",
+    headers: from(),
     body: JSON.stringify({ payload, sig: await sign(sigOver ?? payload, secretKey) }),
   });
   return POST(req);
@@ -52,7 +59,7 @@ async function publish(d: IdentityDoc, secretKey: Uint8Array, sigOver?: string) 
 async function remove(hex: string, sig?: string) {
   const req = new Request(`http://localhost/api/identities/${hex}`, {
     method: "DELETE",
-    headers: sig ? { "x-wavvon-signature": sig } : {},
+    headers: sig ? { ...from(), "x-wavvon-signature": sig } : from(),
   });
   return DELETE(req, { params: Promise.resolve({ pubkey: hex }) });
 }
@@ -267,9 +274,9 @@ describe("a controlled identity", () => {
   }
 
   function removeWith(hex: string, sig: string, control?: ControlRecord[]) {
-    const headers: Record<string, string> = { "x-wavvon-signature": sig };
-    if (control) headers["x-wavvon-control"] = Buffer.from(JSON.stringify(control)).toString("base64url");
-    const req = new Request(`http://localhost/api/identities/${hex}`, { method: "DELETE", headers });
+    const headers: Record<string, string> = { ...from(), "x-wavvon-signature": sig };
+    const body = control && JSON.stringify({ control });
+    const req = new Request(`http://localhost/api/identities/${hex}`, { method: "DELETE", headers, body });
     return DELETE(req, { params: Promise.resolve({ pubkey: hex }) });
   }
 
@@ -279,6 +286,23 @@ describe("a controlled identity", () => {
     expect(res.status).toBe(201);
     expect(getIdentity(c.id)?.doc.control).toHaveLength(1);
   });
+
+  it("lists and removes an identity whose chain is as long as it may be", async () => {
+    let c: { id: string; chain: ControlRecord[]; controller: Uint8Array } = await controlled();
+    while (c.chain.length < 256) c = { id: c.id, ...transfer(c as never) };
+    const res = await publish(doc(c.id, { control: c.chain }), c.controller);
+    expect(res.status).toBe(201);
+    const listed = getIdentity(c.id)!;
+    // The site keeps answering while the chain is checked.
+    let turns = 0;
+    const clock = setInterval(() => turns++, 1);
+    const message = deleteMessage("identity", c.id, listed.listed_at);
+    const sig = Buffer.from(seedSigner(c.controller).sign(new TextEncoder().encode(message))).toString("base64url");
+    expect((await removeWith(c.id, sig, c.chain)).status).toBe(200);
+    clearInterval(clock);
+    expect(turns).toBeGreaterThan(20);
+    expect(getIdentity(c.id)).toBeNull();
+  }, 60_000);
 
   it("refuses a listing signed by anything but the head controller", async () => {
     const c = await controlled();
@@ -406,5 +430,46 @@ describe("a retired controller forking the chain", () => {
     await Promise.all([remove(c.id, sig), c.fork(5)]);
     expect(getIdentity(c.id)).toBeNull();
     expect((await c.real(8)).status).toBe(409);
+  });
+});
+
+describe("a listing over HTTP", () => {
+  async function served(run: (base: string) => Promise<void>) {
+    const server = serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (req) => DELETE(req, { params: Promise.resolve({ pubkey: new URL(req.url).pathname.split("/").at(-1)! }) }),
+    });
+    await new Promise((up) => (server.listening ? up(null) : server.once("listening", up)));
+    try {
+      await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    } finally {
+      server.close();
+    }
+  }
+
+  it("is removed by a plain key, which sends no body", async () => {
+    const { secretKey, hex } = await keypair();
+    expect((await publish(doc(hex), secretKey)).status).toBe(201);
+    const sig = await sign(deleteMessage("identity", hex, 1), secretKey);
+    await served(async (base) => {
+      const res = await fetch(`${base}/api/identities/${hex}`, {
+        method: "DELETE",
+        headers: { ...from(), "x-wavvon-signature": sig },
+      });
+      expect(await res.json()).toEqual({ ok: true });
+    });
+    expect(getIdentity(hex)).toBeNull();
+  });
+
+  it("counts writes per address", async () => {
+    const { hex } = await keypair();
+    const ask = () =>
+      DELETE(
+        new Request(`http://localhost/api/identities/${hex}`, { method: "DELETE", headers: { "x-forwarded-for": "192.0.2.7" } }),
+        { params: Promise.resolve({ pubkey: hex }) }
+      );
+    for (let i = 0; i < 10; i++) expect((await ask()).status).toBe(404);
+    expect((await ask()).status).toBe(429);
   });
 });

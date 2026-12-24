@@ -1,6 +1,7 @@
 import { listIdentities, registerIdentity } from "@/lib/identities-db";
 import { normalizeIdentityKey, validateIdentity } from "@/lib/identity";
-import { chainForWrite, CONFLICT_ERROR, inTurn, keepChain } from "@/lib/identity-chain";
+import { clientAddress, overWriteBudget, readSubmission } from "@/lib/hub-submission";
+import { chainForWrite, CONFLICT_ERROR, inTurn, keepChain, MAX_CHAIN_BODY_BYTES } from "@/lib/identity-chain";
 import { pubkeyHex, verifyListingSignature } from "@/lib/signed-listing";
 import type { IdentityDoc, RegisterClientPayload } from "@/lib/types";
 
@@ -16,14 +17,13 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  let body: RegisterClientPayload;
-  try {
-    body = (await req.json()) as RegisterClientPayload;
-  } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  if (overWriteBudget(`identity:${clientAddress(req.headers)}`)) {
+    return Response.json({ error: "Too many listing updates, try again later" }, { status: 429 });
   }
+  const read = await readSubmission(req, MAX_CHAIN_BODY_BYTES);
+  if ("error" in read) return Response.json({ error: read.error }, { status: read.status });
 
-  const { payload, sig } = body;
+  const { payload, sig } = (read.body ?? {}) as Partial<RegisterClientPayload>;
   if (typeof payload !== "string" || typeof sig !== "string") {
     return Response.json({ error: "Missing payload or sig" }, { status: 400 });
   }
