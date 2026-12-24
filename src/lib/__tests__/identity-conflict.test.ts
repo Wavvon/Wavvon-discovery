@@ -8,12 +8,22 @@ import { chainForWrite, keepChain, knownChain } from "../identity-chain";
 // tests that, and a real recovery needs hubs to vouch for it.
 vi.mock("@wavvon/sdk", async (original) => ({
   ...(await original<typeof import("@wavvon/sdk")>()),
-  verifyControlChain: async (identityId: string, records: ControlRecord[]) => ({
-    identityId,
-    records,
-    head: records.at(-1)!,
-    sequence: records.length - 1,
-  }),
+  ControlChain: {
+    fromGenesis(genesis: ControlRecord) {
+      const records = [genesis];
+      return {
+        identityId: genesis.identity_id,
+        records,
+        get head() {
+          return records.at(-1)!;
+        },
+        get sequence() {
+          return records.length - 1;
+        },
+        push: async (record: ControlRecord) => void records.push(record),
+      };
+    },
+  },
 }));
 
 const ID = "a".repeat(64);

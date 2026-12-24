@@ -293,9 +293,14 @@ describe("a controlled identity", () => {
     const res = await publish(doc(c.id, { control: c.chain }), c.controller);
     expect(res.status).toBe(201);
     const listed = getIdentity(c.id)!;
+    // The site keeps answering while the chain is checked.
+    let turns = 0;
+    const clock = setInterval(() => turns++, 1);
     const message = deleteMessage("identity", c.id, listed.listed_at);
     const sig = Buffer.from(seedSigner(c.controller).sign(new TextEncoder().encode(message))).toString("base64url");
     expect((await removeWith(c.id, sig, c.chain)).status).toBe(200);
+    clearInterval(clock);
+    expect(turns).toBeGreaterThan(20);
     expect(getIdentity(c.id)).toBeNull();
   }, 60_000);
 
