@@ -1,7 +1,7 @@
 import { deleteIdentity, getIdentity } from "@/lib/identities-db";
 import { normalizeIdentityKey } from "@/lib/identity";
 import { keyParam } from "@/lib/links";
-import { readSubmission } from "@/lib/hub-submission";
+import { clientAddress, overWriteBudget, readSubmission } from "@/lib/hub-submission";
 import { chainForWrite, CONFLICT_ERROR, inTurn, keepChain, MAX_CHAIN_BODY_BYTES } from "@/lib/identity-chain";
 import { deleteMessage, pubkeyHex, verifyListingSignature } from "@/lib/signed-listing";
 
@@ -25,6 +25,9 @@ export async function GET(_req: Request, { params }: Ctx) {
  */
 export async function DELETE(req: Request, { params }: Ctx) {
   const { pubkey } = await params;
+  if (overWriteBudget(`identity:${clientAddress(req.headers)}`)) {
+    return Response.json({ error: "Too many listing updates, try again later" }, { status: 429 });
+  }
   return inTurn(normalizeIdentityKey(pubkey) ?? pubkey, () => remove(req, pubkey));
 }
 
@@ -35,12 +38,9 @@ async function remove(req: Request, pubkey: string): Promise<Response> {
   const sig = req.headers.get("x-wavvon-signature");
   if (!sig) return Response.json({ error: "Missing x-wavvon-signature" }, { status: 401 });
 
-  let carried: unknown;
-  if (req.body) {
-    const read = await readSubmission(req, MAX_CHAIN_BODY_BYTES);
-    if ("error" in read) return Response.json({ error: read.error }, { status: read.status });
-    carried = (read.body as { control?: unknown } | null)?.control;
-  }
+  const read = await readSubmission(req, MAX_CHAIN_BODY_BYTES, true);
+  if ("error" in read) return Response.json({ error: read.error }, { status: read.status });
+  const carried = (read.body as { control?: unknown } | null | undefined)?.control;
   const judged = await chainForWrite(identity.pubkey, pubkeyHex(identity.pubkey), carried);
   if (judged === "invalid") {
     return Response.json({ error: "control is not a valid control chain for this identity" }, { status: 403 });

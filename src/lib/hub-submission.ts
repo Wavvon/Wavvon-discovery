@@ -88,7 +88,8 @@ export function clientAddress(headers: Headers): string {
 /** The request body as JSON, refusing anything over the cap before parsing it. */
 export async function readSubmission(
   req: Request,
-  max = MAX_SUBMISSION_BYTES
+  max = MAX_SUBMISSION_BYTES,
+  emptyOk = false
 ): Promise<{ body: unknown } | { error: string; status: number }> {
   if (Number(req.headers.get("content-length") ?? 0) > max) {
     return { error: "Body too large", status: 413 };
@@ -106,6 +107,8 @@ export async function readSubmission(
     }
     chunks.push(chunk.value);
   }
+  // A served request has a body stream even when nothing was sent.
+  if (size === 0 && emptyOk) return { body: undefined };
   try {
     return { body: JSON.parse(Buffer.concat(chunks).toString("utf8")) };
   } catch {

@@ -1,6 +1,6 @@
 import { listIdentities, registerIdentity } from "@/lib/identities-db";
 import { normalizeIdentityKey, validateIdentity } from "@/lib/identity";
-import { readSubmission } from "@/lib/hub-submission";
+import { clientAddress, overWriteBudget, readSubmission } from "@/lib/hub-submission";
 import { chainForWrite, CONFLICT_ERROR, inTurn, keepChain, MAX_CHAIN_BODY_BYTES } from "@/lib/identity-chain";
 import { pubkeyHex, verifyListingSignature } from "@/lib/signed-listing";
 import type { IdentityDoc, RegisterClientPayload } from "@/lib/types";
@@ -17,6 +17,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  if (overWriteBudget(`identity:${clientAddress(req.headers)}`)) {
+    return Response.json({ error: "Too many listing updates, try again later" }, { status: 429 });
+  }
   const read = await readSubmission(req, MAX_CHAIN_BODY_BYTES);
   if ("error" in read) return Response.json({ error: read.error }, { status: read.status });
 
