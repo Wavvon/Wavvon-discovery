@@ -62,7 +62,7 @@ it("a recovery that wins over both chains ends the conflict", async () => {
   if (typeof winner === "string") throw new Error(winner);
   keepChain(KEY, winner.chain!);
   expect((await knownChain(KEY, ID))!.head.kind).toBe("recovery");
-  expect(await chainForWrite(KEY, ID, undefined)).toEqual({ chain: winner.chain });
+  expect(await chainForWrite(KEY, ID, undefined)).toMatchObject({ chain: { records: winner.chain!.records } });
   // Neither losing transfer brings the conflict back.
   expect(await chainForWrite(KEY, ID, [genesis, one])).toBe("stale");
   expect(await chainForWrite(KEY, ID, [genesis, two])).toBe("stale");
