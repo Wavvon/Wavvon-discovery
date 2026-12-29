@@ -1,3 +1,4 @@
+import { MAX_CONTROL_RECORDS } from "./identity-chain";
 import type { IdentityDoc } from "./types";
 
 export const MAX_IDENTITY_BYTES = 32768;
@@ -83,12 +84,14 @@ function validList(value: unknown, re: RegExp, max: number): value is string[] {
   return Array.isArray(value) && value.length <= max && value.every((v) => typeof v === "string" && re.test(v));
 }
 
-/** Anything wrong with the document, as a message, or null if it is fine. */
+/** Anything wrong with the document, as a message, or null if it is fine.
+ *  Its size is what the person wrote: the control chain has its own limit. */
 export function validateIdentity(doc: unknown, payloadBytes: number): string | null {
-  if (payloadBytes > MAX_IDENTITY_BYTES) return "payload must be 32 KB or smaller";
   if (typeof doc !== "object" || doc === null) return "payload is not an object";
 
   const d = doc as Partial<IdentityDoc>;
+  const chainBytes = d.control === undefined ? 0 : Buffer.byteLength(JSON.stringify(d.control), "utf8");
+  if (payloadBytes - chainBytes > MAX_IDENTITY_BYTES) return "payload must be 32 KB or smaller";
   if (d.format !== "wavvon.identity") return "Invalid format field";
   if (d.version !== 1) return "Unsupported version";
   if (typeof d.pubkey !== "string" || normalizeIdentityKey(d.pubkey) === null) {
@@ -123,6 +126,10 @@ export function validateIdentity(doc: unknown, payloadBytes: number): string | n
   }
   if (routes[0] === "home_hub" && !isHttpUrl(contact.home_hub)) {
     return "contact.home_hub must be an http(s) URL";
+  }
+
+  if (d.control !== undefined && (!Array.isArray(d.control) || d.control.length === 0 || d.control.length > MAX_CONTROL_RECORDS)) {
+    return `control must be a control chain of 1 to ${MAX_CONTROL_RECORDS} records`;
   }
 
   if (d.app !== undefined) {

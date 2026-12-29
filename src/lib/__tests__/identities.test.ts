@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import Database from "better-sqlite3";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
 import * as ed from "@noble/ed25519";
+import { buildGenesisRecord, buildTransferRecord, seedSigner, type ControlRecord } from "@wavvon/sdk";
 import { initDb } from "../db";
 import { getIdentity, listIdentities } from "../identities-db";
 import { isHttpUrl, isPublicHttpsUrl, validateIdentity } from "../identity";
@@ -39,10 +42,15 @@ async function sign(message: string, secretKey: Uint8Array): Promise<string> {
   return b64url(await ed.signAsync(new TextEncoder().encode(message), secretKey));
 }
 
+// Each request from its own address: the write budget has its own test.
+let caller = 0;
+const from = () => ({ "x-forwarded-for": `10.0.0.${++caller}` });
+
 async function publish(d: IdentityDoc, secretKey: Uint8Array, sigOver?: string) {
   const payload = JSON.stringify(d);
   const req = new Request("http://localhost/api/identities", {
     method: "POST",
+    headers: from(),
     body: JSON.stringify({ payload, sig: await sign(sigOver ?? payload, secretKey) }),
   });
   return POST(req);
@@ -51,7 +59,7 @@ async function publish(d: IdentityDoc, secretKey: Uint8Array, sigOver?: string) 
 async function remove(hex: string, sig?: string) {
   const req = new Request(`http://localhost/api/identities/${hex}`, {
     method: "DELETE",
-    headers: sig ? { "x-wavvon-signature": sig } : {},
+    headers: sig ? { ...from(), "x-wavvon-signature": sig } : from(),
   });
   return DELETE(req, { params: Promise.resolve({ pubkey: hex }) });
 }
@@ -233,5 +241,235 @@ describe("removing an identity", () => {
     expect(getIdentity(hex)).toBeNull();
     // The owner, publishing something newer, is listed again.
     expect((await publish(doc(hex, { listed_at: 2 }), secretKey)).status).toBe(201);
+  });
+});
+
+describe("a controlled identity", () => {
+  // Genesis signs record 0 and is dropped; the controller signs listings.
+  async function controlled() {
+    const genesis = ed.utils.randomSecretKey();
+    const controller = ed.utils.randomSecretKey();
+    const g = buildGenesisRecord(
+      seedSigner(genesis),
+      seedSigner(controller).publicKey,
+      seedSigner(ed.utils.randomSecretKey()).publicKey,
+      1
+    );
+    return { id: g.identity_id, genesis, controller, chain: [g] as ControlRecord[] };
+  }
+
+  function transfer(c: { chain: ControlRecord[]; controller: Uint8Array }) {
+    const next = ed.utils.randomSecretKey();
+    const subkey = seedSigner(ed.utils.randomSecretKey()).publicKey;
+    const rec = buildTransferRecord({
+      prev: c.chain.at(-1)!,
+      outgoing: seedSigner(c.controller),
+      newControllerPubkey: seedSigner(next).publicKey,
+      newSubkey: subkey,
+      carriedSubkeys: [c.chain.at(-1)!.controller_subkey, subkey],
+      carriedRecords: [],
+      issuedAt: 2,
+    });
+    return { chain: [...c.chain, rec], controller: next };
+  }
+
+  function removeWith(hex: string, sig: string, control?: ControlRecord[]) {
+    const headers: Record<string, string> = { ...from(), "x-wavvon-signature": sig };
+    const body = control && JSON.stringify({ control });
+    const req = new Request(`http://localhost/api/identities/${hex}`, { method: "DELETE", headers, body });
+    return DELETE(req, { params: Promise.resolve({ pubkey: hex }) });
+  }
+
+  it("is listed under its id when the head controller signs with the chain", async () => {
+    const c = await controlled();
+    const res = await publish(doc(c.id, { control: c.chain }), c.controller);
+    expect(res.status).toBe(201);
+    expect(getIdentity(c.id)?.doc.control).toHaveLength(1);
+  });
+
+  it("lists and removes an identity whose chain is as long as it may be", async () => {
+    let c: { id: string; chain: ControlRecord[]; controller: Uint8Array } = await controlled();
+    while (c.chain.length < 256) c = { id: c.id, ...transfer(c as never) };
+    const res = await publish(doc(c.id, { control: c.chain }), c.controller);
+    expect(res.status).toBe(201);
+    const listed = getIdentity(c.id)!;
+    // The site keeps answering while the chain is checked.
+    let turns = 0;
+    const clock = setInterval(() => turns++, 1);
+    const message = deleteMessage("identity", c.id, listed.listed_at);
+    const sig = Buffer.from(seedSigner(c.controller).sign(new TextEncoder().encode(message))).toString("base64url");
+    expect((await removeWith(c.id, sig, c.chain)).status).toBe(200);
+    clearInterval(clock);
+    expect(turns).toBeGreaterThan(20);
+    expect(getIdentity(c.id)).toBeNull();
+  }, 60_000);
+
+  it("refuses a listing signed by anything but the head controller", async () => {
+    const c = await controlled();
+    expect((await publish(doc(c.id, { control: c.chain }), c.genesis)).status).toBe(403);
+    expect(getIdentity(c.id)).toBeNull();
+  });
+
+  it("refuses a chain that is not this id's", async () => {
+    const c = await controlled();
+    const other = await controlled();
+    expect((await publish(doc(c.id, { control: other.chain }), other.controller)).status).toBe(403);
+  });
+
+  it("refuses a retired controller once a longer chain is known, and a listing without the chain", async () => {
+    const c = await controlled();
+    const t = transfer(c);
+    expect((await publish(doc(c.id, { control: t.chain }), t.controller)).status).toBe(201);
+
+    // The old controller, with the chain as it stood before the transfer.
+    expect((await publish(doc(c.id, { control: c.chain, listed_at: 5 }), c.controller)).status).toBe(409);
+    expect((await publish(doc(c.id, { listed_at: 5 }), c.controller)).status).toBe(403);
+    expect(getIdentity(c.id)?.listed_at).toBe(1);
+  });
+
+  it("is removed by the head controller, also with a chain newer than the listing's", async () => {
+    const c = await controlled();
+    await publish(doc(c.id, { control: c.chain }), c.controller);
+    const t = transfer(c);
+    const message = deleteMessage("identity", c.id, 1);
+
+    expect((await removeWith(c.id, await sign(message, t.controller))).status).toBe(403);
+    expect((await removeWith(c.id, await sign(message, c.controller), t.chain)).status).toBe(403);
+    expect((await removeWith(c.id, await sign(message, t.controller), t.chain)).status).toBe(200);
+    expect(getIdentity(c.id)).toBeNull();
+    // The retired controller cannot list it again with the old chain.
+    expect((await publish(doc(c.id, { control: c.chain, listed_at: 3 }), c.controller)).status).toBe(409);
+  });
+
+  it("is not held to a date an earlier controller published or removed with", async () => {
+    const far = Number.MAX_SAFE_INTEGER;
+    for (const removed of [false, true]) {
+      const c = await controlled();
+      expect((await publish(doc(c.id, { control: c.chain, listed_at: far }), c.controller)).status).toBe(201);
+      if (removed) await removeWith(c.id, await sign(deleteMessage("identity", c.id, far), c.controller));
+      const t = transfer(c);
+      expect((await publish(doc(c.id, { control: t.chain, listed_at: 5 }), t.controller)).status).toBe(201);
+      expect(getIdentity(c.id)?.listed_at).toBe(5);
+      expect((await publish(doc(c.id, { control: c.chain, listed_at: far }), c.controller)).status).toBe(409);
+    }
+  });
+});
+
+describe("a retired controller forking the chain", () => {
+  async function forked() {
+    const genesisKey = ed.utils.randomSecretKey();
+    const k0 = ed.utils.randomSecretKey();
+    const s0 = seedSigner(ed.utils.randomSecretKey()).publicKey;
+    const g = buildGenesisRecord(seedSigner(genesisKey), seedSigner(k0).publicKey, s0, 1);
+    const id = g.identity_id;
+    const step = (prev: ControlRecord, out: Uint8Array, prevSub: string) => {
+      const next = ed.utils.randomSecretKey();
+      const sub = seedSigner(ed.utils.randomSecretKey()).publicKey;
+      const rec = buildTransferRecord({
+        prev,
+        outgoing: seedSigner(out),
+        newControllerPubkey: seedSigner(next).publicKey,
+        newSubkey: sub,
+        carriedSubkeys: [prevSub, sub],
+        carriedRecords: [],
+        issuedAt: 2,
+      });
+      return { rec, key: next, sub };
+    };
+    // K0, retired by the real transfer, signs a second one off genesis, and extends it.
+    const real = step(g, k0, s0);
+    const fork = step(g, k0, s0);
+    const fork2 = step(fork.rec, fork.key, fork.sub);
+    const list = (chain: ControlRecord[], key: Uint8Array, listed_at: number) =>
+      publish(doc(id, { control: chain, listed_at }), key);
+    return {
+      id,
+      realKey: real.key,
+      real: (at: number) => list([g, real.rec], real.key, at),
+      fork: (at: number) => list([g, fork.rec], fork.key, at),
+      longFork: (at: number) => list([g, fork.rec, fork2.rec], fork2.key, at),
+    };
+  }
+
+  it("takes the listing out, and neither branch lists the identity again", async () => {
+    const c = await forked();
+    expect((await c.real(1)).status).toBe(201);
+    const refused = await c.longFork(5);
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toMatch(/lists neither/);
+    expect(getIdentity(c.id)).toBeNull();
+    expect((await c.fork(6)).status).toBe(409);
+    expect((await c.real(7)).status).toBe(409);
+    expect(getIdentity(c.id)).toBeNull();
+  });
+
+  it("does not keep a place it took before the real controller published", async () => {
+    const c = await forked();
+    expect((await c.fork(1)).status).toBe(201);
+    expect((await c.real(5)).status).toBe(409);
+    expect(getIdentity(c.id)).toBeNull();
+    expect((await c.longFork(6)).status).toBe(409);
+    expect(getIdentity(c.id)).toBeNull();
+  });
+
+  it("is caught when both branches publish at the same moment", async () => {
+    for (const known of ["none", "fork", "real"] as const) {
+      const c = await forked();
+      if (known !== "none") await c[known](1);
+      await Promise.all(known === "real" ? [c.real(5), c.fork(6)] : [c.fork(5), c.real(6)]);
+      expect(getIdentity(c.id), known).toBeNull();
+      expect((await c.fork(7)).status, known).toBe(409);
+      expect((await c.real(8)).status, known).toBe(409);
+    }
+  });
+
+  it("is caught when it arrives during a delete", async () => {
+    const c = await forked();
+    await c.real(1);
+    const sig = await sign(deleteMessage("identity", c.id, 1), c.realKey);
+    await Promise.all([remove(c.id, sig), c.fork(5)]);
+    expect(getIdentity(c.id)).toBeNull();
+    expect((await c.real(8)).status).toBe(409);
+  });
+});
+
+describe("a listing over HTTP", () => {
+  async function served(run: (base: string) => Promise<void>) {
+    const server = serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (req) => DELETE(req, { params: Promise.resolve({ pubkey: new URL(req.url).pathname.split("/").at(-1)! }) }),
+    });
+    await new Promise((up) => (server.listening ? up(null) : server.once("listening", up)));
+    try {
+      await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    } finally {
+      server.close();
+    }
+  }
+
+  it("is removed by a plain key, which sends no body", async () => {
+    const { secretKey, hex } = await keypair();
+    expect((await publish(doc(hex), secretKey)).status).toBe(201);
+    const sig = await sign(deleteMessage("identity", hex, 1), secretKey);
+    await served(async (base) => {
+      const res = await fetch(`${base}/api/identities/${hex}`, {
+        method: "DELETE",
+        headers: { ...from(), "x-wavvon-signature": sig },
+      });
+      expect(await res.json()).toEqual({ ok: true });
+    });
+    expect(getIdentity(hex)).toBeNull();
+  });
+
+  it("counts writes per address", async () => {
+    const { hex } = await keypair();
+    const ask = () =>
+      DELETE(
+        new Request(`http://localhost/api/identities/${hex}`, { method: "DELETE", headers: { "x-forwarded-for": "192.0.2.7" } }),
+        { params: Promise.resolve({ pubkey: hex }) }
+      );
+    for (let i = 0; i < 10; i++) expect((await ask()).status).toBe(404);
+    expect((await ask()).status).toBe(429);
   });
 });
